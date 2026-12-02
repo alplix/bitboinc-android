@@ -148,4 +148,10 @@
     <string name="bb_remote_short">Parola en az 6 karakter olmalı.</string>
     <string name="bb_remote_restarting">Uygulanıyor… uygulama yeniden başlayacak.</string>
     <string name="bb_remote_failed">Ayar uygulanamadı.</string>
+    <string name="bb_device_title">Bu cihaz</string>
+    <string name="bb_device_name">Cihaz adı</string>
+    <string name="bb_device_hint">Bu telefonun web sitesinde ve BOINC\'de görünen adı. Yeniden başlatmalardan sonra da korunur.</string>
+    <string name="bb_device_change">Cihaz adını değiştir</string>
+    <string name="bb_device_empty">Ad boş olamaz.</string>
+    <string name="bb_device_saved">Cihaz adı kaydedildi. Web sitesi bir sonraki bağlantıda gösterir.</string>
 </resources>

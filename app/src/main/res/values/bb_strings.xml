@@ -202,4 +202,10 @@
     <string name="bb_remote_short">The password needs at least 6 characters.</string>
     <string name="bb_remote_restarting">Applying… the app restarts.</string>
     <string name="bb_remote_failed">Could not apply the setting.</string>
+    <string name="bb_device_title">This device</string>
+    <string name="bb_device_name">Device name</string>
+    <string name="bb_device_hint">The name this phone shows on the website and in BOINC. It is kept after restarts.</string>
+    <string name="bb_device_change">Change device name</string>
+    <string name="bb_device_empty">The name cannot be empty.</string>
+    <string name="bb_device_saved">Device name saved. The website shows it after the next contact.</string>
 </resources>

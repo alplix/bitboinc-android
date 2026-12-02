@@ -28,6 +28,7 @@ import edu.berkeley.boinc.di.DaggerAppComponent
 open class BOINCApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        org.athena.bitboinc.Diag.install(this)   // runs in every process of the app, the engine's too
 
 
         // Create notification channels for use on API 26 and higher.

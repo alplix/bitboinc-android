@@ -595,8 +595,8 @@ open class RpcClient {
         mRequest.append("<set_host_info>\n")
         mRequest.append("  <host_info>\n")
         mRequest.append("    <domain_name>")
-        mRequest.append(deviceName)
-        mRequest.append("    </domain_name>\n")
+        mRequest.append((deviceName ?: "").trim().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+        mRequest.append("</domain_name>\n")
         mRequest.append("  </host_info>\n")
         mRequest.append("</set_host_info>\n")
         try {

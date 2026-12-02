@@ -35,7 +35,18 @@ class AppPreferences @Inject constructor(val context: Context) {
     var showNotificationDuringSuspend = prefs.getBoolean("showNotificationsDuringSuspend",
             context.resources.getBoolean(R.bool.prefs_default_notification_suspended))
     var showAdvanced = prefs.getBoolean("showAdvanced", context.resources.getBoolean(R.bool.prefs_default_advanced))
+    // was a plain field before: the "control from other devices" switch fell back to off whenever the engine process restarted
     var isRemote     = prefs.getBoolean("remoteEnable", context.resources.getBoolean(R.bool.prefs_default_remote))
+        set(value) {
+            field = value
+            prefs.edit().putBoolean("remoteEnable", value).commit()
+        }
+    /** Name this phone reports to the project instead of the one the engine detects (empty = engine default). */
+    var deviceName = prefs.getString("deviceName", "") ?: ""
+        set(value) {
+            field = value
+            prefs.edit().putString("deviceName", value).commit()
+        }
     var logLevel = prefs.getInt("logLevel", context.resources.getInteger(R.integer.prefs_default_loglevel))
         set(value) {
             field = value

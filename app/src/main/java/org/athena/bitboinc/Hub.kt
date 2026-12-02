@@ -102,6 +102,29 @@ object Hub {
     /** One failing engine call (or an oversized reply) must not leave every screen empty. */
     private fun <T> safe(what: String, dflt: T, f: () -> T?): T = try { f() ?: dflt } catch (e: Throwable) { android.util.Log.e("bb", "$what failed", e); dflt }
 
+    private var restored = false
+
+    /**
+     * Once per app start, as soon as the engine answers: put back what the volunteer chose last time (the engine
+     * handed some of it back to its defaults on a restart, which also kept the phone from computing because the
+     * default minimum battery level is high), and switch computing on again unless the volunteer had paused it.
+     */
+    private fun restoreOnStart(m: MonitorAsync, computing: Int, prefs: GlobalPreferences?) {
+        val sp = app.getSharedPreferences("bb", Context.MODE_PRIVATE)
+        val ready = prefs != null && safe("setup", 0) { m.setupStatus } == edu.berkeley.boinc.client.ClientStatus.SETUP_STATUS_AVAILABLE
+        if (!ready) return
+        if (!restored) {
+            restored = true
+            SavedPrefs.restore(app, prefs!!)?.let { fixed -> safe("restorePrefs", false) { m.setGlobalPreferences(fixed) } }
+            if (computing == edu.berkeley.boinc.client.ClientStatus.COMPUTING_STATUS_NEVER && sp.getBoolean("computing_on", true)) {
+                safe("restoreRun", false) { m.setRunMode(edu.berkeley.boinc.utils.RUN_MODE_AUTO) }
+                safe("restoreNet", false) { m.setNetworkMode(edu.berkeley.boinc.utils.RUN_MODE_AUTO) }
+            }
+            return
+        }
+        sp.edit().putBoolean("computing_on", computing != edu.berkeley.boinc.client.ClientStatus.COMPUTING_STATUS_NEVER).apply()
+    }
+
     private fun build(): Snapshot {
         val sys = SysStats.sample(app)
         val m = monitor ?: return Snapshot(false, 0, 0, 0, "", "", emptyList(), emptyList(), null, null, emptyList(), sys)
@@ -111,6 +134,8 @@ object Hub {
             m.setGpuMode(if (use) edu.berkeley.boinc.utils.RUN_MODE_AUTO else edu.berkeley.boinc.utils.RUN_MODE_NEVER)
         }
         val computing = safe("computingStatus", 0) { m.computingStatus }
+        val prefsNow = safe<GlobalPreferences?>("prefs", null) { m.prefs }
+        restoreOnStart(m, computing, prefsNow)
         return Snapshot(
             true, safe("setupStatus", 0) { m.setupStatus }, computing, safe("suspendReason", 0) { m.computingSuspendReason },
             safe("title", "") { m.currentStatusTitle }, safe("description", "") { m.currentStatusDescription },
@@ -118,7 +143,7 @@ object Hub {
                 // the engine API splits tasks by "has an active task": running (or preempted) ones come with true, all the others with false
                 safe("activeTasks", emptyList<Result>()) { m.getTasks(0, 40, true) } + safe("otherTasks", emptyList<Result>()) { m.getTasks(0, 40, false) }
             }, safe("projects", emptyList<Project>()) { m.projects },
-            safe<HostInfo?>("hostInfo", null) { m.hostInfo }, safe<GlobalPreferences?>("prefs", null) { m.prefs },
+            safe<HostInfo?>("hostInfo", null) { m.hostInfo }, prefsNow,
             safe("notices", emptyList<Notice>()) { m.rssNotices }, sys
         )
     }
@@ -253,4 +278,69 @@ object Api {
         c.connectTimeout = 8000; c.readTimeout = 8000
         if (c.responseCode == 200) JSONObject(c.inputStream.bufferedReader().readText()) else null
     } catch (e: Exception) { null }
+}
+
+/** The settings the volunteer changed in the app, kept in the app's own storage so a restart of the engine cannot lose them. */
+object SavedPrefs {
+    private const val KEY = "saved_prefs"
+
+    fun save(c: Context, p: GlobalPreferences) {
+        val j = JSONObject()
+            .put("runOnBatteryPower", p.runOnBatteryPower).put("networkWiFiOnly", p.networkWiFiOnly)
+            .put("runIfUserActive", p.runIfUserActive).put("runGpuIfUserActive", p.runGpuIfUserActive)
+            .put("maxNoOfCPUsPct", p.maxNoOfCPUsPct).put("cpuUsageLimit", p.cpuUsageLimit)
+            .put("workBufMinDays", p.workBufMinDays).put("workBufAdditionalDays", p.workBufAdditionalDays)
+            .put("batteryChargeMinPct", p.batteryChargeMinPct).put("batteryMaxTemperature", p.batteryMaxTemperature)
+        c.getSharedPreferences("bb", Context.MODE_PRIVATE).edit().putString(KEY, j.toString()).commit()
+    }
+
+    /** A corrected copy of [now] when it differs from what was saved, otherwise null. */
+    fun restore(c: Context, now: GlobalPreferences): GlobalPreferences? {
+        val s = c.getSharedPreferences("bb", Context.MODE_PRIVATE).getString(KEY, null) ?: return null
+        val j = try { JSONObject(s) } catch (e: Exception) { return null }
+        val p = now.copy()
+        p.runOnBatteryPower = j.optBoolean("runOnBatteryPower", p.runOnBatteryPower)
+        p.networkWiFiOnly = j.optBoolean("networkWiFiOnly", p.networkWiFiOnly)
+        p.runIfUserActive = j.optBoolean("runIfUserActive", p.runIfUserActive)
+        p.runGpuIfUserActive = j.optBoolean("runGpuIfUserActive", p.runGpuIfUserActive)
+        p.maxNoOfCPUsPct = j.optDouble("maxNoOfCPUsPct", p.maxNoOfCPUsPct)
+        p.cpuUsageLimit = j.optDouble("cpuUsageLimit", p.cpuUsageLimit)
+        p.workBufMinDays = j.optDouble("workBufMinDays", p.workBufMinDays)
+        p.workBufAdditionalDays = j.optDouble("workBufAdditionalDays", p.workBufAdditionalDays)
+        p.batteryChargeMinPct = j.optDouble("batteryChargeMinPct", p.batteryChargeMinPct)
+        p.batteryMaxTemperature = j.optDouble("batteryMaxTemperature", p.batteryMaxTemperature)
+        return if (p == now) null else p
+    }
+}
+
+/** Support help: remembers crashes and, on Android 11+, why the system ended the app's processes (shown in the report behind a long press on the version). */
+object Diag {
+    private fun file(c: Context) = File(c.filesDir, "crash.log")
+
+    fun install(c: Context) {
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                val proc = if (Build.VERSION.SDK_INT >= 28) android.app.Application.getProcessName() else "?"
+                val f = file(c)
+                if (f.length() > 40000) f.writeText(f.readText().takeLast(20000))
+                f.appendText(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + " crash in " + proc + " thread " + t.name + "\n" + android.util.Log.getStackTraceString(e) + "\n")
+            } catch (x: Throwable) { }
+            old?.uncaughtException(t, e)
+        }
+    }
+
+    fun report(c: Context): String {
+        val sb = StringBuilder()
+        try { sb.append("--- crash.log ---\n").append(file(c).takeIf { it.exists() }?.readText()?.takeLast(8000) ?: "(none)").append('\n') } catch (e: Exception) { }
+        if (Build.VERSION.SDK_INT >= 30) try {
+            val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            sb.append("--- why the system ended our processes (newest first) ---\n")
+            for (r in am.getHistoricalProcessExitReasons(c.packageName, 0, 8))
+                sb.append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(r.timestamp))).append(' ').append(r.processName)
+                    .append(" reason=").append(r.reason).append(" status=").append(r.status).append(" importance=").append(r.importance)
+                    .append(' ').append(r.description ?: "").append('\n')
+        } catch (e: Exception) { sb.append("exit reasons unavailable: $e\n") }
+        return sb.toString()
+    }
 }

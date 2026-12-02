@@ -159,6 +159,7 @@ class HomeScreen(ctx: Context, p: Palette) : Screen(ctx, p) {
         val line = ctx.hbox()
         line.addView(ctx.label(p, s(R.string.bb_compute), 15f, bold = true), weight())
         sw = switch(true) { on ->
+            if (!suppress) ctx.getSharedPreferences("bb", Context.MODE_PRIVATE).edit().putBoolean("computing_on", on).apply()
             if (!suppress) Hub.io { m -> m.setRunMode(if (on) RUN_MODE_AUTO else RUN_MODE_NEVER); m.setNetworkMode(if (on) RUN_MODE_AUTO else RUN_MODE_NEVER) }
         }
         line.addView(sw)
@@ -554,6 +555,27 @@ class SettingsScreen(ctx: Context, p: Palette, private val onTheme: (String) -> 
         return (1..20).map { a[r.nextInt(a.length)] }.joinToString("")
     }
 
+    /** The name this phone shows on the website (BOINC reports the Android hostname, which most phones cannot change). */
+    private fun deviceCard(snap: Snapshot): View {
+        val c = ctx.card(p)
+        val cur = try { snap.host?.domainName ?: "" } catch (e: Exception) { "" }
+        c.addView(rowKV(s(R.string.bb_device_name), cur.ifEmpty { "-" }))
+        c.addView(ctx.label(p, s(R.string.bb_device_hint), 11f, muted = true).also { it.setPadding(0, ctx.dp(4), 0, ctx.dp(6)) })
+        c.addView(button(s(R.string.bb_device_change), false) {
+            val act = ctx as? android.app.Activity ?: return@button
+            val et = android.widget.EditText(ctx).apply { setText(cur); setTextColor(p.text); maxLines = 1; setSelection(text.length) }
+            val box = ctx.vbox().apply { setPadding(ctx.dp(20), ctx.dp(10), ctx.dp(20), 0) }; box.addView(et, matchWrap())
+            androidx.appcompat.app.AlertDialog.Builder(act).setTitle(R.string.bb_device_change).setView(box)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    val n = et.text.toString().trim().take(60)
+                    if (n.isEmpty()) toast(s(R.string.bb_device_empty))
+                    else { Hub.io { it.setDomainName(n); it.forceRefresh() }; toast(s(R.string.bb_device_saved)) }
+                }.show()
+        }, matchWrap())
+        return c
+    }
+
     private fun remoteCard(): View {
         val c = ctx.card(p)
         val on = try { Hub.monitor?.getIsRemote() ?: false } catch (e: Exception) { false }
@@ -589,6 +611,7 @@ class SettingsScreen(ctx: Context, p: Palette, private val onTheme: (String) -> 
     private fun setPref(change: (edu.berkeley.boinc.rpc.GlobalPreferences) -> Unit) {
         val cur = Hub.snap?.prefs ?: return
         val copy = cur.copy(); change(copy)
+        SavedPrefs.save(ctx, copy)   // also kept by the app itself: the engine lost these on a restart
         Hub.io { it.setGlobalPreferences(copy) }
     }
 
@@ -666,6 +689,9 @@ class SettingsScreen(ctx: Context, p: Palette, private val onTheme: (String) -> 
         content.addView(projCard)
         projKey = ""
 
+        content.addView(title(s(R.string.bb_device_title)))
+        content.addView(deviceCard(s))
+
         content.addView(title(s(R.string.bb_remote_title)))
         content.addView(remoteCard())
 
@@ -686,6 +712,7 @@ class SettingsScreen(ctx: Context, p: Palette, private val onTheme: (String) -> 
                     val sb = StringBuilder("BitBOINC " + edu.berkeley.boinc.BuildConfig.VERSION_NAME + " / Android " + android.os.Build.VERSION.RELEASE +
                         " / " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "\n")
                     try { Hub.snap?.host?.let { h -> sb.append("host: " + h.domainName + " cpus=" + h.noOfCPUs + " model=" + h.cpuModel + "\n") } } catch (e: Exception) { }
+                    sb.append(Diag.report(ctx))
                     try {
                         for (msg in m.getEventLogMessages(-1, 400)) sb.append(msg.timestamp).append(' ').append(msg.project).append(": ").append(msg.body).append('\n')
                     } catch (e: Exception) { sb.append("log unavailable: " + e + "\n") }

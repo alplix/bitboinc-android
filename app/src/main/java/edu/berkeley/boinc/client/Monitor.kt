@@ -584,6 +584,9 @@ class Monitor : LifecycleService() {
                 Logging.logInfo(Logging.Category.MONITOR, "reporting hostinfo os version: $version")
 
                 clientInterface.setHostInfo(model, version)
+                // the engine forgets a custom device name on every start: send the saved one again
+                val savedName = appPreferences.deviceName
+                if (savedName.isNotEmpty()) clientInterface.setDomainName(savedName)
                 init = true
             } catch (e: Exception) {
                 Logging.logError(
@@ -1014,6 +1017,7 @@ class Monitor : LifecycleService() {
 
         @Throws(RemoteException::class)
         override fun setDomainName(deviceName: String): Boolean {
+            appPreferences.deviceName = deviceName.trim()   // survives restarts; clientSetup() applies it again
             return clientInterface.setDomainName(deviceName)
         }
 
